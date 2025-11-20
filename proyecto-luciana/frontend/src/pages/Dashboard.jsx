@@ -3,12 +3,80 @@ import Layout from '../components/Layout';
 import axios from '../api/axios';
 import { 
     DollarSign, Boxes, Hourglass, AlertTriangle, ChevronRight, 
-    Calendar, TrendingUp, TrendingDown 
+    Calendar, TrendingUp, TrendingDown, X 
 } from 'lucide-react';
 import { 
     PieChart, Pie, Cell,
     Tooltip, Legend, ResponsiveContainer 
 } from 'recharts';
+
+// --- Componente de Notificación Toast ---
+const Toast = ({ message, type = 'error', onClose }) => {
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            onClose();
+        }, 4000);
+        return () => clearTimeout(timer);
+    }, [onClose]);
+
+    const bgColor = type === 'error' ? '#fee2e2' : '#fef3c7';
+    const borderColor = type === 'error' ? '#ef4444' : '#f59e0b';
+    const textColor = type === 'error' ? '#991b1b' : '#92400e';
+
+    return (
+        <div style={{
+            position: 'fixed',
+            top: '20px',
+            right: '20px',
+            backgroundColor: bgColor,
+            border: `2px solid ${borderColor}`,
+            borderRadius: '8px',
+            padding: '1rem 1.5rem',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
+            zIndex: 9999,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.75rem',
+            minWidth: '300px',
+            maxWidth: '500px',
+            animation: 'slideIn 0.3s ease-out'
+        }}>
+            <span style={{ 
+                color: textColor, 
+                fontWeight: '600',
+                flex: 1
+            }}>
+                {message}
+            </span>
+            <button
+                onClick={onClose}
+                style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    color: textColor,
+                    padding: '0',
+                    display: 'flex',
+                    alignItems: 'center'
+                }}
+            >
+                <X size={18} />
+            </button>
+            <style>{`
+                @keyframes slideIn {
+                    from {
+                        transform: translateX(100%);
+                        opacity: 0;
+                    }
+                    to {
+                        transform: translateX(0);
+                        opacity: 1;
+                    }
+                }
+            `}</style>
+        </div>
+    );
+};
 
 // --- Componentes Reutilizables ---
 const Stat = ({ Icon, title, value, loading, color = '#d4af37' }) => (
@@ -49,7 +117,13 @@ const formatCurrency = (value) => {
     }).format(value);
 };
 
-// 🌟 Fechas por defecto (últimos 30 días)
+const getMaxDate = () => {
+    const today = new Date();
+    return new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()))
+        .toISOString()
+        .split('T')[0];
+};
+
 const getDefaultDates = () => {
     const today = new Date();
     const end = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()));
@@ -70,25 +144,25 @@ export default function Dashboard() {
     const [loading, setLoading] = useState(true);
     const [err, setErr] = useState('');
     const [securityAlert, setSecurityAlert] = useState(null);
+    const [toast, setToast] = useState(null);
 
-    // Fechas para el gráfico de pagos
     const defaultDates = getDefaultDates();
     const [startDate, setStartDate] = useState(defaultDates.startDate);
     const [endDate, setEndDate] = useState(defaultDates.endDate);
 
-    // Datos para el gráfico de PAGOS
     const [paymentsChartData, setPaymentsChartData] = useState([]); 
     const [loadingPaymentsChart, setLoadingPaymentsChart] = useState(true);
     const [periodIngresos, setPeriodIngresos] = useState(0);
     const [periodEgresos, setPeriodEgresos] = useState(0);
 
-    // Datos para la distribución de formas de pago
-    const [pieData, setPieData] = useState([]);
-
     const timerRef = useRef(null);
     const bcRef = useRef(null);
 
-    // --- Carga de métricas principales y actividad reciente ---
+    // Función para mostrar notificaciones
+    const showToast = (message, type = 'error') => {
+        setToast({ message, type });
+    };
+
     const fetchAll = useCallback(async () => {
         try {
             setLoading(true);
@@ -111,7 +185,6 @@ export default function Dashboard() {
         }
     }, []);
 
-    // --- Carga de datos del GRÁFICO DE PAGOS (para totales) ---
     const fetchPaymentsFlow = useCallback(async (start, end) => {
         if (!start || !end) {
             setPaymentsChartData([]);
@@ -154,54 +227,64 @@ export default function Dashboard() {
         }
     }, []);
 
-    // --- Carga de distribución de formas de pago ---
-    const fetchPaymentDistribution = useCallback(async () => {
-        try {
-            const response = await axios.get('/api/metrics/payment-distribution/');
-            
-            let distribution = [];
-            if (response?.data) {
-                distribution = Array.isArray(response.data.distribution) 
-                    ? response.data.distribution 
-                    : Array.isArray(response.data) ? response.data : [];
-            }
-            
-            setPieData(distribution.length > 0 ? distribution : [
-                { name: "Efectivo", value: 45, color: "#10b981" }, 
-                { name: "Transferencia", value: 55, color: "#3b82f6" }
-            ]);
-        } catch (e) {
-            console.error('Error fetching payment distribution:', e);
-            setPieData([
-                { name: "Efectivo", value: 45, color: "#10b981" },
-                { name: "Transferencia", value: 55, color: "#3b82f6" }
-            ]);
-        }
-    }, []);
-
-    // --- Filtro de fechas para el gráfico de PAGOS ---
     const handleDateFilter = () => {
         if (!startDate || !endDate) {
-            alert('Por favor selecciona ambas fechas');
+            showToast('Por favor selecciona ambas fechas');
             return;
         }
-        if (new Date(startDate) > new Date(endDate)) {
-            alert('La fecha de inicio no puede ser mayor a la fecha de fin');
+        
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        
+        const start = new Date(startDate);
+        const end = new Date(endDate);
+        
+        if (start > end) {
+            showToast('La fecha de inicio no puede ser mayor a la fecha de fin');
             return;
         }
+        
+        if (start > today) {
+            showToast('La fecha de inicio no puede ser futura');
+            return;
+        }
+        
+        if (end > today) {
+            showToast('La fecha de fin no puede ser futura');
+            return;
+        }
+        
         fetchPaymentsFlow(startDate, endDate);
     };
 
-    // --- Efecto inicial + polling ---
+    const handleStartDateChange = (e) => {
+        const selectedDate = e.target.value;
+        const maxDate = getMaxDate();
+        
+        if (selectedDate > maxDate) {
+            showToast('No puedes seleccionar una fecha futura');
+            return;
+        }
+        
+        setStartDate(selectedDate);
+    };
+
+    const handleEndDateChange = (e) => {
+        const selectedDate = e.target.value;
+        const maxDate = getMaxDate();
+        
+        if (selectedDate > maxDate) {
+            showToast('No puedes seleccionar una fecha futura');
+            return;
+        }
+        
+        setEndDate(selectedDate);
+    };
+
     useEffect(() => {
-        // 1. Cargar resumen y actividad
         fetchAll();
-        // 2. Cargar distribución de formas de pago
-        fetchPaymentDistribution();
-        // 3. Cargar gráfico de pagos con fechas por defecto
         fetchPaymentsFlow(defaultDates.startDate, defaultDates.endDate);
 
-        // Polling solo para resumen y actividad
         const startPolling = () => {
             clearInterval(timerRef.current);
             timerRef.current = setInterval(() => {
@@ -210,7 +293,6 @@ export default function Dashboard() {
         };
         startPolling();
 
-        // Alertas de seguridad
         const alertMessage = localStorage.getItem('security_alert_message');
         if (alertMessage) {
             setSecurityAlert(alertMessage);
@@ -222,7 +304,6 @@ export default function Dashboard() {
         };
         document.addEventListener('visibilitychange', onVisibility);
 
-        // Canal para otras pestañas
         bcRef.current = new BroadcastChannel('dashboard');
         bcRef.current.onmessage = (ev) => {
             if (ev?.data === 'invalidate') fetchAll();
@@ -233,13 +314,21 @@ export default function Dashboard() {
             clearInterval(timerRef.current);
             bcRef.current?.close();
         };
-    }, [fetchAll, fetchPaymentDistribution, fetchPaymentsFlow]);
+    }, [fetchAll, fetchPaymentsFlow]);
 
     const balanceNeto = periodIngresos - periodEgresos;
     const balanceColor = balanceNeto >= 0 ? '#10b981' : '#ef4444';
 
     return (
         <Layout>
+            {toast && (
+                <Toast 
+                    message={toast.message} 
+                    type={toast.type} 
+                    onClose={() => setToast(null)} 
+                />
+            )}
+
             <div style={{ 
                 background: 'linear-gradient(135deg, #fdfbf7 0%, #f9f4e8 50%, #fef9ed 100%)',
                 minHeight: '100vh',
@@ -348,7 +437,8 @@ export default function Dashboard() {
                         <input
                             type="date"
                             value={startDate}
-                            onChange={(e) => setStartDate(e.target.value)}
+                            onChange={handleStartDateChange}
+                            max={getMaxDate()}
                             style={{ 
                                 padding: '0.5rem 0.75rem', 
                                 fontSize: '0.9rem', 
@@ -363,7 +453,8 @@ export default function Dashboard() {
                         <input
                             type="date"
                             value={endDate}
-                            onChange={(e) => setEndDate(e.target.value)}
+                            onChange={handleEndDateChange}
+                            max={getMaxDate()}
                             style={{ 
                                 padding: '0.5rem 0.75rem', 
                                 fontSize: '0.9rem', 
@@ -496,88 +587,8 @@ export default function Dashboard() {
                 )}
             </div>
 
-            {/* Segunda fila: Pie + Actividad */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(350px, 400px) 1fr', gap: '2rem' }}>
-                {/* Distribución de Pagos */}
-                <div className="card" style={{ 
-                    boxShadow: '0 4px 12px rgba(218, 165, 32, 0.1)',
-                    borderRadius: '12px',
-                    background: 'linear-gradient(to bottom, #ffffff, #fffef9)'
-                }}>
-                    <h3 style={{ 
-                        fontSize: '1.25rem', 
-                        fontWeight: '700',
-                        background: 'linear-gradient(135deg, #d4af37 0%, #c9a136 100%)',
-                        WebkitBackgroundClip: 'text',
-                        WebkitTextFillColor: 'transparent',
-                        marginBottom: '0.25rem'
-                    }}>
-                        📊 Distribución de Pagos
-                    </h3>
-                    <small style={{ color: '#8b7355', fontWeight: '500' }}>Métodos de pago utilizados</small>
-                    
-                    {pieData.length > 0 ? (
-                        <>
-                            <ResponsiveContainer width="100%" height={220} style={{ marginTop: '1.5rem' }}>
-                                <PieChart>
-                                    <Pie
-                                        data={pieData}
-                                        cx="50%"
-                                        cy="50%"
-                                        innerRadius={60}
-                                        outerRadius={90}
-                                        paddingAngle={4}
-                                        dataKey="value"
-                                        labelLine={false}
-                                    >
-                                        {pieData.map((entry, index) => (
-                                            <Cell key={`cell-${index}`} fill={entry.color} />
-                                        ))}
-                                    </Pie>
-                                    <Tooltip 
-                                        formatter={(value) => `${value}%`}
-                                        contentStyle={{
-                                            background: '#fffef9',
-                                            border: '2px solid #d4af37',
-                                            borderRadius: '6px',
-                                            fontWeight: '600'
-                                        }}
-                                    />
-                                </PieChart>
-                            </ResponsiveContainer>
-                            
-                            <div style={{ marginTop: '1.5rem', padding: '1rem', background: 'rgba(212, 175, 55, 0.05)', borderRadius: '8px' }}>
-                                {pieData.map((item, index) => (
-                                    <div key={index} style={{ 
-                                        display: 'flex', 
-                                        justifyContent: 'space-between', 
-                                        marginBottom: index < pieData.length - 1 ? '0.75rem' : '0',
-                                        paddingBottom: index < pieData.length - 1 ? '0.75rem' : '0',
-                                        borderBottom: index < pieData.length - 1 ? '1px solid rgba(212, 175, 55, 0.15)' : 'none'
-                                    }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                                            <div style={{ 
-                                                width: '14px', 
-                                                height: '14px', 
-                                                borderRadius: '50%', 
-                                                backgroundColor: item.color,
-                                                boxShadow: `0 2px 4px ${item.color}40`
-                                            }} />
-                                            <small style={{ fontWeight: '600', color: '#5a4a2a' }}>{item.name}</small>
-                                        </div>
-                                        <strong style={{ fontSize: '1rem', color: '#c9a136' }}>{item.value}%</strong>
-                                    </div>
-                                ))}
-                            </div>
-                        </>
-                    ) : (
-                        <div style={{ height: '220px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            <p style={{ color: '#8b7355', fontWeight: '500' }}>Sin datos de distribución</p>
-                        </div>
-                    )}
-                </div>
-
-                {/* Actividad Reciente */}
+            {/* Actividad Reciente */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '2rem' }}>
                 <div className="card" style={{ 
                     boxShadow: '0 4px 12px rgba(218, 165, 32, 0.1)',
                     borderRadius: '12px',
